@@ -13,6 +13,9 @@
   modal run modal_app.py::dpo --variant random --max-steps 5 --name smoke_test
   modal run --detach modal_app.py::dpo --variant visual      # lr is fixed in src/dpo.py (DPO_LR)
   modal run --detach modal_app.py::mcq_evaluate --model-path /vol/ckpt/sft_merged --tag sft --scoring path
+
+  modal run modal_app.py::self_negatives --model-path /vol/ckpt/sft_b100_mixed_merged --out-dir /vol/pairs/b100/self_s42
+  python src/sweep_configs.py --split-seed 7 --seed 1     # configs + commands for a new split/seed
 """
 
 import json
@@ -198,10 +201,11 @@ def merge(checkpoint: str | None = None, sft_output_dir: str | None = None, outp
 
 @app.function(image=eval_image, gpu=GPU, volumes={VOLUME_PATH: volume}, timeout=4 * 60 * 60)
 def evaluate(model_path: str | None = None, tag: str | None = None, split: str | None = None,
-             mode: str | None = None, backend: str | None = None, limit: int | None = None):
-    # infer then score; anything left out comes from configs/eval_modal.yaml
-    infer_cmd = ["python", "src/eval/infer.py", "--config", "configs/eval_modal.yaml"]
-    score_cmd = ["python", "src/eval/metrics.py", "--config", "configs/eval_modal.yaml", "score"]
+             mode: str | None = None, backend: str | None = None, limit: int | None = None,
+             config: str = "configs/eval_modal.yaml"):
+    # infer then score; anything left out comes from the eval config
+    infer_cmd = ["python", "src/eval/infer.py", "--config", config]
+    score_cmd = ["python", "src/eval/metrics.py", "--config", config, "score"]
     for flag, value in [("--model-path", model_path), ("--backend", backend)]:
         if value is not None:
             infer_cmd += [flag, value]
@@ -216,8 +220,8 @@ def evaluate(model_path: str | None = None, tag: str | None = None, split: str |
 # the Bottleneck paper's CUB multiple-choice benchmark on one merged model (src/eval/mcq_eval.py)
 @app.function(image=eval_image, gpu=GPU, volumes={VOLUME_PATH: volume}, timeout=4 * 60 * 60)
 def mcq_evaluate(model_path: str, tag: str, scoring: str, max_pixels: int | None = None, limit: int | None = None,
-                 shard: str | None = None):
-    cmd = ["python", "src/eval/mcq_eval.py", "--config", "configs/eval_modal.yaml",
+                 shard: str | None = None, config: str = "configs/eval_modal.yaml"):
+    cmd = ["python", "src/eval/mcq_eval.py", "--config", config,
            "--model-path", model_path, "--tag", tag, "--scoring", scoring]
     for flag, value in [("--max-pixels", max_pixels), ("--limit", limit), ("--shard", shard)]:
         if value is not None:
@@ -228,10 +232,11 @@ def mcq_evaluate(model_path: str, tag: str, scoring: str, max_pixels: int | None
 # the same, split over `shards` GPUs at once (same total GPU time, ~shards x faster), then merged into one file
 @app.function(image=eval_image, volumes={VOLUME_PATH: volume}, timeout=4 * 60 * 60)
 def mcq_parallel(model_path: str, tag: str, scoring: str, shards: int = 4, max_pixels: int | None = None,
-                 limit: int | None = None):
-    list(mcq_evaluate.starmap([(model_path, tag, scoring, max_pixels, limit, f"{i}/{shards}") for i in range(shards)]))
+                 limit: int | None = None, config: str = "configs/eval_modal.yaml"):
+    list(mcq_evaluate.starmap([(model_path, tag, scoring, max_pixels, limit, f"{i}/{shards}", config)
+                               for i in range(shards)]))
     volume.reload()  # see the shard files the GPU containers committed
-    cmd = ["python", "src/eval/mcq_eval.py", "--config", "configs/eval_modal.yaml", "--model-path", model_path,
+    cmd = ["python", "src/eval/mcq_eval.py", "--config", config, "--model-path", model_path,
            "--tag", tag, "--scoring", scoring, "--merge-shards", str(shards)]
     if limit is not None:
         cmd += ["--limit", str(limit)]
@@ -265,15 +270,15 @@ def select_checkpoint(checkpoints: str | None = None, backend: str | None = None
               retries=modal.Retries(max_retries=2, initial_delay=30.0))
 def dpo(variant: str, max_steps: int = -1, name: str | None = None, model: str | None = None,
         pairs_dir: str | None = None, sft_weight: float = 0.0, batch_size: int = 2,
-        gradient_checkpointing: bool = True, dpo_weight: float = 1.0):
+        gradient_checkpointing: bool = True, dpo_weight: float = 1.0, seed: int | None = None):
     # no lr argument on purpose: it is fixed in src/dpo.py (DPO_LR), the same for all three runs
     cmd = ["python", "-u", "src/dpo.py", "--variant", variant, "--max_steps", str(max_steps),
            "--sft_weight", str(sft_weight), "--dpo_weight", str(dpo_weight), "--batch_size", str(batch_size)]
     if not gradient_checkpointing:
         cmd += ["--no_gradient_checkpointing"]
-    for flag, value in [("--name", name), ("--model", model), ("--pairs_dir", pairs_dir)]:
+    for flag, value in [("--name", name), ("--model", model), ("--pairs_dir", pairs_dir), ("--seed", seed)]:
         if value is not None:
-            cmd += [flag, value]
+            cmd += [flag, str(value)]
     print("[modal] running:", " ".join(cmd))
     proc = subprocess.Popen(cmd, cwd=REMOTE_REPO)
     while proc.poll() is None:
@@ -283,6 +288,28 @@ def dpo(variant: str, max_steps: int = -1, name: str | None = None, model: str |
     print("[modal] Volume committed")
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed with exit code {proc.returncode}: {' '.join(cmd)}")
+
+
+# self negatives (src/self_negatives.py): scores every seen species' path for each training image, one shard
+@app.function(image=eval_image, gpu=GPU, volumes={VOLUME_PATH: volume}, timeout=6 * 60 * 60)
+def self_negatives_score(model_path: str, out_dir: str, config: str, limit: int | None, shard: str):
+    cmd = ["python", "src/self_negatives.py", "score", "--config", config, "--model-path", model_path,
+           "--out-dir", out_dir, "--shard", shard]
+    if limit is not None:
+        cmd += ["--limit", str(limit)]
+    run_and_commit(cmd)
+
+
+# score on `shards` GPUs at once, merge, then build self.jsonl + MANIFEST.json in out_dir (no GPU here)
+@app.function(image=eval_image, volumes={VOLUME_PATH: volume}, timeout=6 * 60 * 60)
+def self_negatives(model_path: str, out_dir: str, config: str = "configs/eval_modal_b100.yaml",
+                   limit: int | None = None, shards: int = 4):
+    list(self_negatives_score.starmap([(model_path, out_dir, config, limit, f"{i}/{shards}") for i in range(shards)]))
+    volume.reload()  # see the shard files the GPU containers committed
+    base = ["python", "src/self_negatives.py"]
+    rest = ["--config", config, "--out-dir", out_dir] + (["--limit", str(limit)] if limit is not None else [])
+    run_and_commit(base + ["score", "--merge-shards", str(shards)] + rest)
+    run_and_commit(base + ["build"] + rest)
 
 
 # plain `modal run modal_app.py` just prints usage, never starts a gpu

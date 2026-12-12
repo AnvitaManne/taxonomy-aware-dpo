@@ -1,4 +1,7 @@
-"""DPO on top of the SFT model. The same script for all three runs; only --variant (which pair file) changes.
+"""DPO on top of the SFT model. The same script for every run; only --variant (which pair file) changes.
+
+Variants: random, visual, taxonomy (pairs/, pairs/b100*/, from the cross-fit classifier) and self (the SFT model's
+own top wrong seen species, src/self_negatives.py, in its own folder: --pairs_dir pairs/b100/self_s42).
 
 - Starts from C's merged SFT model and adds a NEW LoRA with the same settings as SFT (the `lora` block of
   configs/sft.yaml: r=16, alpha=32, language model only). The vision encoder and projector stay frozen.
@@ -107,7 +110,7 @@ class LogToFile(TrainerCallback):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--variant", required=True, choices=["random", "visual", "taxonomy"])
+    p.add_argument("--variant", required=True, choices=["random", "visual", "taxonomy", "self"])
     p.add_argument("--seed", type=int, default=SEED)
     p.add_argument("--max_steps", type=int, default=-1, help="-1 = one full epoch")
     p.add_argument("--batch_size", type=int, default=2, help="per-device; grad accumulation makes it up to 16")

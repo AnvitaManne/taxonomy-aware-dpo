@@ -5,19 +5,24 @@ LoRA fine-tuning of Qwen2.5-VL-3B-Instruct to output a bird's taxonomic path
 
 ## Layout
 
-Pipeline: data and pairs (A) -> features and classifier (B) -> SFT (C) -> DPO x3 (B's script) -> eval (D) -> analysis.
+Pipeline: data and pairs (A) -> features and classifier (B) -> SFT (C) -> DPO x3 (B's script; + `self` on b100) -> eval (D) -> analysis.
 
 ```
-configs/            sft.yaml / eval.yaml (local or Drive paths), *_modal.yaml (same, volume paths)
+configs/            sft.yaml / eval.yaml (local or Drive paths), *_modal.yaml (same, volume paths);
+                    sweep/<run>/ = written by src/sweep_configs.py
 data/               taxonomy, splits, image list, SFT jsonl; data/mcq/ = the Bottleneck paper's CUB benchmark
-pairs/              DPO preference pairs (random, visual, taxonomy) + MANIFEST.json
+pairs/              DPO preference pairs (random, visual, taxonomy) + MANIFEST.json;
+                    b100*/ = seen/unseen splits, b100*/self_s<seed>/ = self pairs + their MANIFEST.json
 src/
   common.py         shared prompts, image/processor/model helpers, paths, taxonomy tree
   data_and_pairs.py A: builds data/ and pairs/ (re-running reproduces them byte for byte)
   features.py       B: frozen vision-encoder features, one vector per image
   classifier.py     B: cross-fit classifier (scores the pairs are built from) + classifier baseline
   sft.py, merge.py  C: LoRA SFT, merge a LoRA checkpoint into its base model
-  dpo.py            B: the one DPO script for all three variants
+  dpo.py            B: the one DPO script for every variant (random, visual, taxonomy, self)
+  b100.py           seen/unseen split (--split-seed) + its data and random/visual/taxonomy pairs
+  self_negatives.py self pairs: the SFT model's own top wrong seen species per training photo
+  sweep_configs.py  configs + commands for one split seed / run seed
   eval/             D: infer.py, metrics.py, select_checkpoint.py, summarize.py;
                     mcq_eval.py, mcq_metrics.py (Bottleneck benchmark)
   analysis/         tree_distance.py, close_relatives.py
@@ -25,7 +30,8 @@ tests/              unit tests (python -m unittest discover -s tests -v)
 test_preds/         final test predictions of every model, {tag}__{mode}__test.jsonl
 results/            tables and figures made from test_preds/
 smoke_tests/        side experiments and what came out of them (see smoke_tests/README.md)
-modal_app.py        Modal functions: prepare_data, train, merge, select_checkpoint, evaluate, dpo, mcq_evaluate
+modal_app.py        Modal functions: prepare_data, train, merge, select_checkpoint, evaluate, dpo, mcq_evaluate,
+                    self_negatives
 ```
 
 Model weights are not in git: `sft_merged` and every checkpoint are on the Modal volume (`/vol/ckpt/`) and on Drive.
@@ -181,3 +187,72 @@ modal run modal_app.py::select_checkpoint --config configs/eval_modal_b100.yaml 
 modal run --detach modal_app.py::mcq_evaluate --model-path <best> --tag dpo_taxonomy_b100 --scoring path
 python src/eval/mcq_metrics.py --preds-dir smoke_tests/b100 --classes data/b100/classes.json --out-dir smoke_tests/b100 --suffix _b100 --by-sister
 ```
+
+### DPO `self`: the model's own mistakes
+
+Negatives = the 2 wrong **seen** species the SFT model itself scores highest for each training photo, collected once
+before DPO (`src/self_negatives.py`). Score = the benchmark's `path` scoring (same code, `mcq_eval.scored_tokens` /
+`mean_logprob`): mean log-prob of `Order: ...; Family: ...; Genus: ...; Species: ...<|im_end|>` after `Order:`, for
+every seen species' path. 2 pairs per photo, 5396 for b100, every negative a seen species (asserted). The pairs only
+depend on the saved `scores.jsonl`, so rebuilding gives the same file, and a rebuild that would change a frozen
+`self.jsonl` fails against its `MANIFEST.json`. Score with the model DPO starts from (`sft_b100_mixed_merged`).
+
+```bash
+# test run, own dir (a build freezes its out dir)
+modal run modal_app.py::self_negatives --model-path /vol/ckpt/sft_b100_mixed_merged --out-dir /vol/pairs/self_limit_test --limit 8
+modal volume rm -r tadpo-vol /pairs/self_limit_test
+
+# ~270k scored paths (2698 photos x 100 species), split over 4 GPUs; writes /vol/pairs/b100/self_s42/
+modal run modal_app.py::self_negatives --model-path /vol/ckpt/sft_b100_mixed_merged --out-dir /vol/pairs/b100/self_s42
+
+# into the repo, so the pairs are frozen with the rest (prepare_data copies them back to the volume)
+modal volume get tadpo-vol /pairs/b100/self_s42 pairs/b100/
+
+# DPO: same settings as the other b100 runs (lr 5e-6, beta 0.1, 1 epoch, batch 16, + SFT loss weight 1.0)
+modal run --detach modal_app.py::dpo --variant self --model /vol/ckpt/sft_b100_mixed_merged \
+    --pairs-dir /vol/pairs/b100/self_s42 --sft-weight 1.0 --batch-size 4 --no-gradient-checkpointing --name dpo_self_b100
+modal run modal_app.py::select_checkpoint --config configs/eval_modal_b100.yaml --base-model /vol/ckpt/sft_b100_mixed_merged \
+    --name select_dpo_self_b100 --checkpoints /vol/ckpt/dpo_self_b100/checkpoint-100,...
+modal run modal_app.py::mcq_parallel --model-path /vol/ckpt/select_merged/dpo_self_b100_<best> --tag dpo_self_b100 --scoring path
+```
+
+### Sweeping the split and the seed
+
+Two seeds, both parameters:
+- **split seed** (`src/b100.py --split-seed N`): which 100 species are seen, plus the classifier folds, random
+  pairs and mixed SFT rows built from it. 42 = the original `data/b100/`, `pairs/b100/`; any other N writes
+  `data/b100_splitN/`, `pairs/b100_splitN/`.
+- **run seed** (`--seed`): SFT `training.seed`, DPO `--seed`, vLLM seed. Self pairs depend on the SFT model, so they
+  go in `pairs/<split>/self_s<seed>/`.
+
+`src/sweep_configs.py` writes `configs/sweep/<run>/{sft,eval}_modal.yaml` (`<run>` = `b100_splitN_s<seed>`, or
+`b100_s<seed>` on split 42) and prints every command of the run. Everything a run writes is under
+`/vol/ckpt/<run>/` and `/vol/preds/<run>/`, so runs never overwrite each other or the runs above.
+
+```bash
+TADPO_ROOT="tadpo 2" python src/b100.py --split-seed 7      # data/b100_split7/, pairs/b100_split7/ (needs features/)
+python src/sweep_configs.py --split-seed 7 --seed 1        # configs/sweep/b100_split7_s1/ + the commands below
+git add data/b100_split7 pairs/b100_split7 configs/sweep/b100_split7_s1
+
+modal run modal_app.py::prepare_data
+modal run --detach modal_app.py::train --config configs/sweep/b100_split7_s1/sft_modal.yaml
+modal run modal_app.py::merge --config configs/sweep/b100_split7_s1/sft_modal.yaml --checkpoint final
+modal run modal_app.py::self_negatives --config configs/sweep/b100_split7_s1/eval_modal.yaml \
+    --model-path /vol/ckpt/b100_split7_s1/sft_merged --out-dir /vol/pairs/b100_split7/self_s1
+# one per variant: random / visual / taxonomy use --pairs-dir /vol/pairs/b100_split7
+modal run --detach modal_app.py::dpo --variant self --pairs-dir /vol/pairs/b100_split7/self_s1 \
+    --name b100_split7_s1/dpo_self --model /vol/ckpt/b100_split7_s1/sft_merged --seed 1 \
+    --sft-weight 1.0 --batch-size 4 --no-gradient-checkpointing
+modal run modal_app.py::select_checkpoint --config configs/sweep/b100_split7_s1/eval_modal.yaml \
+    --base-model /vol/ckpt/b100_split7_s1/sft_merged --name select_dpo_self \
+    --checkpoints /vol/ckpt/b100_split7_s1/dpo_self/checkpoint-100,...
+modal run modal_app.py::mcq_parallel --config configs/sweep/b100_split7_s1/eval_modal.yaml \
+    --model-path /vol/ckpt/b100_split7_s1/select_merged/dpo_self_<best> --tag dpo_self_b100 --scoring path
+modal volume get tadpo-vol /preds/b100_split7_s1 ./preds_b100_split7_s1
+python src/eval/mcq_metrics.py --preds-dir preds_b100_split7_s1 --classes data/b100_split7/classes.json \
+    --out-dir results/b100_split7_s1 --suffix _b100_split7_s1
+```
+
+Same split, new run seed: skip `b100.py`, run `sweep_configs.py --split-seed 7 --seed 2` and the commands it prints.
+Use the same tags as the b100 runs (`sft_b100_mixed`, `dpo_{random,visual,taxonomy,self}_b100`) inside each run's
+preds dir; `mcq_metrics.py` looks for them.

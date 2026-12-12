@@ -273,6 +273,17 @@ LORA = SFT_CONFIG["lora"]  # r, alpha, dropout, target_modules_regex
 LEVELS = ["order", "family", "genus", "species"]
 
 
+def b100_name(split_seed):
+    """folder name under data/ and pairs/ for one seen/unseen split (src/b100.py). the original split keeps its
+    old name so nothing already trained on it moves"""
+    return "b100" if split_seed == SEED else f"b100_split{split_seed}"
+
+
+def sweep_run_name(split_seed, seed):
+    """one split + run seed: names the ckpt/ and preds/ folders of that run (src/sweep_configs.py)"""
+    return f"{b100_name(split_seed)}_s{seed}"
+
+
 def write_json(obj, path):
     path = Path(path)
     tmp = Path(str(path) + ".tmp")

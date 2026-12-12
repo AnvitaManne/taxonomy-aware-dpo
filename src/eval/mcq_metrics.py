@@ -54,6 +54,9 @@ MODELS = [
     # control: the DPO-visual run with the DPO loss switched off (--dpo_weight 0), only the SFT loss is left
     ("sft_only_b100", "path", "SFT-b100 mixed + SFT-loss-only control (path)"),
     ("sft_only_b100", "letter", "SFT-b100 mixed + SFT-loss-only control (their protocol: letter)"),
+    # negatives = the SFT model's own top wrong seen species (src/self_negatives.py)
+    ("dpo_self_b100", "path", "SFT-b100 mixed + DPO (Self) (path)"),
+    ("dpo_self_b100", "letter", "SFT-b100 mixed + DPO (Self) (their protocol: letter)"),
 ]
 COMPARISONS = [("dpo_taxonomy", "dpo_visual"), ("dpo_taxonomy", "dpo_random"), ("dpo_taxonomy", "sft"),
                ("dpo_visual", "sft"), ("dpo_random", "sft"), ("sft", "pretrained"),
@@ -62,7 +65,9 @@ COMPARISONS = [("dpo_taxonomy", "dpo_visual"), ("dpo_taxonomy", "dpo_random"), (
                ("dpo_random_b100", "sft_b100_mixed"), ("sft_b100_mixed", "sft_b100"), ("sft_b100", "pretrained"),
                ("sft_b100_mixed", "pretrained"), ("dpo_visual_b100", "pretrained"),
                ("sft_only_b100", "sft_b100_mixed"), ("dpo_visual_b100", "sft_only_b100"),
-               ("dpo_taxonomy_b100", "sft_only_b100"), ("dpo_random_b100", "sft_only_b100")]
+               ("dpo_taxonomy_b100", "sft_only_b100"), ("dpo_random_b100", "sft_only_b100"),
+               ("dpo_self_b100", "sft_b100_mixed"), ("dpo_self_b100", "sft_only_b100"),
+               ("dpo_self_b100", "dpo_visual_b100"), ("dpo_self_b100", "dpo_taxonomy_b100")]
 
 
 def per_image(row):

@@ -113,6 +113,21 @@ def letter_batch(llm, SamplingParams, processor, batch, images):
     return rows
 
 
+def scored_tokens(tok, prefix, text):
+    """token ids of `text` after `prefix` (text starts with prefix): the ones that get scored"""
+    prefix_ids = tok.encode(prefix, add_special_tokens=False)
+    ids = tok.encode(text, add_special_tokens=False)
+    assert ids[:len(prefix_ids)] == prefix_ids, f"token boundary moved: {text!r}"
+    return ids[len(prefix_ids):]
+
+
+def mean_logprob(res, target):
+    """mean log-prob of the scored tokens, from a vLLM result with prompt_logprobs"""
+    n = len(target)
+    assert res.prompt_token_ids[-n:] == target, "scored tokens are not the option"
+    return sum(lp[t].logprob for t, lp in zip(target, res.prompt_logprobs[-n:])) / n
+
+
 def path_batch(llm, SamplingParams, tok, path_prompt, names, batch, images):
     """Our models' own format: the training prompt, and at each level the most likely of the 4 options as the
     next part of the path, after the options already picked above it ("Order: X; Family: Y; Genus: ...")."""
@@ -124,20 +139,15 @@ def path_batch(llm, SamplingParams, tok, path_prompt, names, batch, images):
         for q in batch:
             i = q["image_id"]
             prefix = "".join(f"{LABELS[j]}: {picked[i][j]}; " for j in range(k)) + f"{LABELS[k]}:"
-            prefix_ids = tok.encode(prefix, add_special_tokens=False)
             for c in q["choices"][k]:
                 text = prefix + " " + names[(level, c)] + (";" if k < 3 else "<|im_end|>")
-                ids = tok.encode(text, add_special_tokens=False)
-                assert ids[:len(prefix_ids)] == prefix_ids, f"token boundary moved: {text!r}"
                 requests.append({"prompt": path_prompt + text, "multi_modal_data": {"image": images[i]}})
-                meta.append((i, c, ids[len(prefix_ids):]))
+                meta.append((i, c, scored_tokens(tok, prefix, text)))
         results = llm.generate(requests, SamplingParams(max_tokens=1, prompt_logprobs=1), use_tqdm=False)
         level_scores = {q["image_id"]: [] for q in batch}
         for res, (i, c, target) in zip(results, meta):
-            n = len(target)
-            assert res.prompt_token_ids[-n:] == target, "scored tokens are not the option"
             # mean log-prob of the option's tokens + the ';' or <|im_end|> after it
-            level_scores[i].append((sum(lp[t].logprob for t, lp in zip(target, res.prompt_logprobs[-n:])) / n, c))
+            level_scores[i].append((mean_logprob(res, target), c))
         for q in batch:
             i = q["image_id"]
             best = max(level_scores[i])[1]
