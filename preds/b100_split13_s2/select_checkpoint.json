@@ -1,0 +1,79 @@
+{
+  "split": "val",
+  "mode": "path",
+  "limit": null,
+  "best": {
+    "checkpoint": "/vol/ckpt/b100_split13_s2/sft/checkpoint-300",
+    "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/checkpoint-300",
+    "num_images": 300,
+    "species_accuracy": 87.33333333333333,
+    "full_path_accuracy": 85.0,
+    "path_validity": 95.0,
+    "tree_distance_all": 0.5266666666666666,
+    "tree_distance_errors_only": 4.157894736842105,
+    "parse_failures": 0,
+    "parse_failure_rate": 0.0
+  },
+  "results": [
+    {
+      "checkpoint": "/vol/ckpt/b100_split13_s2/sft/checkpoint-100",
+      "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/checkpoint-100",
+      "num_images": 300,
+      "species_accuracy": 81.0,
+      "full_path_accuracy": 75.0,
+      "path_validity": 85.33333333333334,
+      "tree_distance_all": 0.8133333333333334,
+      "tree_distance_errors_only": 4.280701754385965,
+      "parse_failures": 0,
+      "parse_failure_rate": 0.0
+    },
+    {
+      "checkpoint": "/vol/ckpt/b100_split13_s2/sft/checkpoint-200",
+      "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/checkpoint-200",
+      "num_images": 300,
+      "species_accuracy": 86.0,
+      "full_path_accuracy": 83.0,
+      "path_validity": 93.33333333333333,
+      "tree_distance_all": 0.6066666666666667,
+      "tree_distance_errors_only": 4.333333333333333,
+      "parse_failures": 0,
+      "parse_failure_rate": 0.0
+    },
+    {
+      "checkpoint": "/vol/ckpt/b100_split13_s2/sft/checkpoint-300",
+      "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/checkpoint-300",
+      "num_images": 300,
+      "species_accuracy": 87.33333333333333,
+      "full_path_accuracy": 85.0,
+      "path_validity": 95.0,
+      "tree_distance_all": 0.5266666666666666,
+      "tree_distance_errors_only": 4.157894736842105,
+      "parse_failures": 0,
+      "parse_failure_rate": 0.0
+    },
+    {
+      "checkpoint": "/vol/ckpt/b100_split13_s2/sft/checkpoint-337",
+      "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/checkpoint-337",
+      "num_images": 300,
+      "species_accuracy": 87.33333333333333,
+      "full_path_accuracy": 85.66666666666667,
+      "path_validity": 95.66666666666667,
+      "tree_distance_all": 0.5133333333333333,
+      "tree_distance_errors_only": 4.052631578947368,
+      "parse_failures": 0,
+      "parse_failure_rate": 0.0
+    },
+    {
+      "checkpoint": "/vol/ckpt/b100_split13_s2/sft/final",
+      "merged_dir": "/vol/ckpt/b100_split13_s2/select_merged/final",
+      "num_images": 300,
+      "species_accuracy": 87.33333333333333,
+      "full_path_accuracy": 85.66666666666667,
+      "path_validity": 95.66666666666667,
+      "tree_distance_all": 0.5133333333333333,
+      "tree_distance_errors_only": 4.052631578947368,
+      "parse_failures": 0,
+      "parse_failure_rate": 0.0
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "num_images": 5794,
+  "species_accuracy": 61.73627890921644,
+  "full_path_accuracy": 55.6437694166379,
+  "path_validity": 75.68173973075596,
+  "tree_distance_all": 1.740075940628236,
+  "tree_distance_errors_only": 4.547586829048264,
+  "parse_failures": 0,
+  "parse_failure_rate": 0.0
+}
