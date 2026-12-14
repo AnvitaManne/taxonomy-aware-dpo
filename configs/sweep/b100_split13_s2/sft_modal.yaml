@@ -1,0 +1,41 @@
+# written by src/sweep_configs.py --split-seed 13 --seed 2; don't edit
+model_name: Qwen/Qwen2.5-VL-3B-Instruct
+precision: bf16
+attn_implementation: sdpa
+paths:
+  cub_root: /vol/CUB_200_2011
+  train_jsonl: /vol/data/b100_split13/sft_train_mixed.jsonl
+  val_jsonl: /vol/data/b100_split13/sft_val.jsonl
+  output_dir: /vol/ckpt/b100_split13_s2/sft
+  test_output_dir: /vol/ckpt/b100_split13_s2/sft_limit_test
+  merged_dir: /vol/ckpt/b100_split13_s2/sft_merged
+  log_csv_name: train_log.csv
+processor:
+  max_pixels: 200704
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules_regex: model\.language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))
+training:
+  seed: 2
+  num_train_epochs: 1
+  learning_rate: 0.0001
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.03
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  effective_batch_size: 16
+  per_device_eval_batch_size: 2
+  logging_steps: 10
+  save_steps: 100
+  save_total_limit: 10
+  eval_steps: 100
+  dataloader_num_workers: 2
+  limit_max_steps: 20
+  limit_save_steps: 10
+merge:
+  checkpoint: final
+  max_new_tokens: 64

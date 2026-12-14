@@ -1,0 +1,24 @@
+# written by src/sweep_configs.py --split-seed 13 --seed 2; don't edit
+sft_config: configs/sweep/b100_split13_s2/sft_modal.yaml
+paths:
+  cub_root: /vol/CUB_200_2011
+  splits: /vol/data/b100_split13/splits.json
+  images_csv: /vol/data/images.csv
+  taxonomy: /vol/data/taxonomy.json
+  model_path: /vol/ckpt/b100_split13_s2/sft_merged
+  preds_dir: /vol/preds/b100_split13_s2
+  select_merged_root: /vol/ckpt/b100_split13_s2/select_merged
+infer:
+  tag: sft
+  split: test
+  mode: path
+  backend: vllm
+  batch_size: 16
+  max_new_tokens: 64
+  seed: 2
+  vllm:
+    max_model_len: 2048
+    gpu_memory_utilization: 0.85
+bootstrap:
+  n_resamples: 10000
+  seed: 42
